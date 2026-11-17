@@ -1,5 +1,6 @@
 $profileSourceUri = 'https://github.com/akrista/pwsh-pf/raw/master/Microsoft.PowerShell_profile.ps1'
-$themeSourceUri = 'https://raw.githubusercontent.com/akrista/.akrista/refs/heads/master/lambdageneration.omp.json'
+$themeSourceUri = 'https://raw.githubusercontent.com/akrista/.akrista/refs/heads/master/config/omp/lambdageneration.omp.json'
+$Force = $args -contains '--force' -or $args -contains '-f' -or $args -contains '-Force'
 
 function Enable-Tls12 {
     try {
@@ -10,6 +11,30 @@ function Enable-Tls12 {
 }
 
 Enable-Tls12
+
+function Update-SessionPath {
+    $extraDirs = @(
+        (Join-Path $HOME '.local\bin'),
+        (Join-Path $HOME '.bun\bin'),
+        (Join-Path $HOME '.cargo\bin'),
+        (Join-Path $HOME '.grok\bin'),
+        (Join-Path $HOME '.opencode\bin'),
+        (Join-Path $HOME 'scoop\shims'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'),
+        (Join-Path $env:APPDATA 'npm')
+    )
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    foreach ($entry in ($extraDirs + ($userPath -split ';') + ($machinePath -split ';'))) {
+        if (-not [string]::IsNullOrWhiteSpace($entry) -and (Test-Path -LiteralPath $entry)) {
+            $trimmed = $entry.TrimEnd('\')
+            $existing = ($env:PATH -split ';') | ForEach-Object { $_.TrimEnd('\') }
+            if ($existing -notcontains $trimmed) {
+                $env:PATH = "$entry;$env:PATH"
+            }
+        }
+    }
+}
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -86,6 +111,17 @@ function Install-Profile {
         New-Item -Path $profileDir -ItemType Directory -Force | Out-Null
     }
 
+    $localProfile = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'Microsoft.PowerShell_profile.ps1' } else { $null }
+    if ($localProfile -and (Test-Path -Path $localProfile -PathType Leaf)) {
+        $backupPath = Save-ProfileBackup -ProfilePath $ProfilePath
+        Copy-Item -Path $localProfile -Destination $ProfilePath -Force
+        Write-Host "PowerShell profile installed to [$ProfilePath]."
+        if ($backupPath) {
+            Write-Host "Previous profile backed up to [$backupPath]."
+        }
+        return
+    }
+
     $tempProfile = Join-Path $env:TEMP 'Microsoft.PowerShell_profile.ps1'
     try {
         Save-UriToFile -Uri $SourceUri -OutFile $tempProfile
@@ -137,12 +173,18 @@ function Install-OhMyPoshTheme {
     }
 
     $themePath = Join-Path $profileDir "$ThemeName.omp.json"
+    $localTheme = Join-Path $HOME ".akrista\config\omp\$ThemeName.omp.json"
+
     try {
-        Save-UriToFile -Uri $ThemeUri -OutFile $themePath
+        if (Test-Path -Path $localTheme -PathType Leaf) {
+            Copy-Item -Path $localTheme -Destination $themePath -Force
+        } else {
+            Save-UriToFile -Uri $ThemeUri -OutFile $themePath
+        }
         Write-Host "Oh My Posh theme installed to [$themePath]."
         return $themePath
     } catch {
-        Write-Warning "Failed to download Oh My Posh theme. Error: $_"
+        Write-Warning "Failed to install Oh My Posh theme. Error: $_"
         return $null
     }
 }
@@ -169,6 +211,11 @@ function Install-NerdFont {
         return $true
     }
 
+    if (-not (Test-IsAdministrator) -and -not (Test-Command gsudo)) {
+        Write-Warning "Skipping machine font installation for [$FontDisplayName] (requires Administrator or gsudo)."
+        return $false
+    }
+
     $fontZipUrl = "https://github.com/ryanoasis/nerd-fonts/releases/download/v$Version/$FontName.zip"
     $zipFilePath = Join-Path $env:TEMP "$FontName.zip"
     $extractPath = Join-Path $env:TEMP $FontName
@@ -178,11 +225,23 @@ function Install-NerdFont {
         Save-UriToFile -Uri $fontZipUrl -OutFile $zipFilePath
         Expand-Archive -Path $zipFilePath -DestinationPath $extractPath -Force
 
-        $fontShellFolder = (New-Object -ComObject Shell.Application).Namespace(0x14)
-        Get-ChildItem -Path $extractPath -Recurse -Filter '*.ttf' | ForEach-Object {
-            if (-not (Test-Path "C:\Windows\Fonts\$($_.Name)")) {
-                $fontShellFolder.CopyHere($_.FullName, 0x10)
+        if (Test-IsAdministrator) {
+            $fontShellFolder = (New-Object -ComObject Shell.Application).Namespace(0x14)
+            Get-ChildItem -Path $extractPath -Recurse -Filter '*.ttf' | ForEach-Object {
+                if (-not (Test-Path "C:\Windows\Fonts\$($_.Name)")) {
+                    $fontShellFolder.CopyHere($_.FullName, 0x10)
+                }
             }
+        } else {
+            gsudo {
+                param($dir)
+                $fontShellFolder = (New-Object -ComObject Shell.Application).Namespace(0x14)
+                Get-ChildItem -Path $dir -Recurse -Filter '*.ttf' | ForEach-Object {
+                    if (-not (Test-Path "C:\Windows\Fonts\$($_.Name)")) {
+                        $fontShellFolder.CopyHere($_.FullName, 0x10)
+                    }
+                }
+            } -args $extractPath
         }
 
         Write-Host "Font [$FontDisplayName] installed."
@@ -197,6 +256,11 @@ function Install-NerdFont {
 }
 
 function Install-TerminalIconsModule {
+    if (Get-Module -ListAvailable -Name Terminal-Icons) {
+        Write-Host 'Terminal-Icons module is already installed.'
+        return $true
+    }
+
     try {
         Install-Module -Name Terminal-Icons -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck
         Write-Host 'Terminal-Icons module installed.'
@@ -219,7 +283,11 @@ function Install-Scoop {
 
     try {
         Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process -Force
-        Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+        if (Test-IsAdministrator) {
+            Invoke-Expression "& {$(Invoke-RestMethod -Uri https://get.scoop.sh)} -RunAsAdmin"
+        } else {
+            Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+        }
         if (-not (Test-ScoopInstalled)) {
             Write-Warning 'Scoop install did not finish cleanly. Please re-run this script.'
             return $false
@@ -259,31 +327,186 @@ function Install-ScoopPackage {
     }
 }
 
-if (-not (Test-IsAdministrator)) {
-    Write-Warning 'Please run this script as an Administrator.'
-    return
+function Set-TelemetryOptOut {
+    try {
+        [Environment]::SetEnvironmentVariable('POWERSHELL_TELEMETRY_OPTOUT', '1', [EnvironmentVariableTarget]::User)
+    } catch {
+        Write-Warning "Unable to set user-level PowerShell telemetry opt-out. Error: $_"
+    }
+
+    if ([Environment]::GetEnvironmentVariable('POWERSHELL_TELEMETRY_OPTOUT', [EnvironmentVariableTarget]::Machine) -eq '1') {
+        return
+    }
+
+    if (Test-IsAdministrator) {
+        try {
+            [Environment]::SetEnvironmentVariable('POWERSHELL_TELEMETRY_OPTOUT', '1', [EnvironmentVariableTarget]::Machine)
+        } catch {
+            Write-Warning "Unable to set machine-level PowerShell telemetry opt-out. Error: $_"
+        }
+    } elseif (Test-Command gsudo) {
+        try {
+            gsudo { [Environment]::SetEnvironmentVariable('POWERSHELL_TELEMETRY_OPTOUT', '1', [EnvironmentVariableTarget]::Machine) } | Out-Null
+        } catch {
+            Write-Warning "Unable to elevate with gsudo for machine-level telemetry opt-out. User-level opt-out is active."
+        }
+    } else {
+        Write-Warning 'Not running as Administrator and gsudo is unavailable; machine-level telemetry opt-out skipped (user-level opt-out is active).'
+    }
+}
+
+function Install-DeveloperRuntimes {
+    Update-SessionPath
+
+    if (Test-Command uv) {
+        Write-Host 'Checking for Astral uv updates...'
+        uv self update 2>$null
+    } else {
+        Write-Host 'Installing Astral uv...'
+        try {
+            Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+            Update-SessionPath
+        } catch {
+            Write-Warning "Failed to install Astral uv: $($_.Exception.Message)"
+        }
+    }
+
+    if (Test-Command bun) {
+        Write-Host 'Checking for Bun updates...'
+        bun upgrade 2>$null
+    } else {
+        Write-Host 'Installing Bun...'
+        try {
+            Invoke-RestMethod https://bun.sh/install.ps1 | Invoke-Expression
+            Update-SessionPath
+        } catch {
+            Write-Warning "Failed to install Bun: $($_.Exception.Message)"
+        }
+    }
+
+    if (Test-Command rustup) {
+        Write-Host 'Checking for Rust updates...'
+        rustup update
+    } else {
+        Write-Host 'Installing Rustup...'
+        Install-WinGetPackage -Id 'Rustlang.Rustup' -Name 'Rustup' | Out-Null
+        Update-SessionPath
+        if (Test-Command rustup) {
+            rustup default stable
+        }
+    }
+
+    Update-SessionPath
+}
+
+function Install-CliAgents {
+    param([bool]$ForceInstall = $false)
+
+    Update-SessionPath
+
+    if (Test-Command claude) {
+        Write-Host 'Claude Code is already installed.'
+    } else {
+        Write-Host 'Installing Claude Code...'
+        try {
+            Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression
+            Update-SessionPath
+        } catch {
+            Write-Warning "Failed to install Claude Code: $($_.Exception.Message)"
+        }
+    }
+
+    if (Test-Command opencode) {
+        Write-Host 'OpenCode is already installed.'
+    } elseif (Test-Command bun) {
+        Write-Host 'Installing OpenCode via Bun...'
+        bun add -g opencode-ai
+    } elseif (Test-Command npm) {
+        Write-Host 'Installing OpenCode via npm...'
+        npm i -g opencode-ai
+    } else {
+        Write-Warning 'Neither bun nor npm found; skipping OpenCode installation.'
+    }
+
+    if (Test-Command copilot) {
+        Write-Host 'GitHub Copilot CLI is already installed.'
+    } else {
+        Write-Host 'Installing GitHub Copilot CLI...'
+        Install-WinGetPackage -Id 'GitHub.Copilot' -Name 'GitHub Copilot CLI' | Out-Null
+    }
+
+    if (Test-Command bun) {
+        if (-not (Test-Command pi)) {
+            Write-Host 'Installing Pi coding agent via Bun...'
+            bun add -g @earendil-works/pi-coding-agent
+        } else {
+            Write-Host 'Updating Pi coding agent via Bun...'
+            bun update -g @earendil-works/pi-coding-agent
+        }
+    } elseif (Test-Command npm) {
+        if (-not (Test-Command pi)) {
+            Write-Host 'Installing Pi coding agent via npm...'
+            npm i -g --ignore-scripts @earendil-works/pi-coding-agent
+        } else {
+            Write-Host 'Updating Pi coding agent via npm...'
+            npm update -g @earendil-works/pi-coding-agent
+        }
+    } else {
+        Write-Warning 'Neither bun nor npm found. Skipping Pi coding agent.'
+    }
+
+    $grokBin = $null
+    if (Test-Command grok) {
+        $grokBin = (Get-Command grok -ErrorAction SilentlyContinue).Source
+    } elseif (Test-Path (Join-Path $HOME '.grok\bin\grok.exe')) {
+        $grokBin = Join-Path $HOME '.grok\bin\grok.exe'
+    } elseif (Test-Path (Join-Path $HOME '.local\bin\grok.exe')) {
+        $grokBin = Join-Path $HOME '.local\bin\grok.exe'
+    }
+
+    if ($grokBin) {
+        Write-Host 'Grok is already installed.'
+        try { & $grokBin update 2>$null } catch {}
+    } else {
+        Write-Host 'Installing Grok...'
+        try {
+            Invoke-RestMethod https://x.ai/cli/install.ps1 | Invoke-Expression
+            Update-SessionPath
+        } catch {
+            Write-Warning "Failed to install Grok: $($_.Exception.Message)"
+        }
+    }
+
+    if ($ForceInstall -or -not (Test-Command maga)) {
+        if (Test-Command cargo) {
+            Write-Host 'Installing maga...'
+            cargo install --git https://github.com/akrista/maga --locked
+        } else {
+            Write-Warning 'cargo not found. Skipping maga installation.'
+        }
+    } else {
+        Write-Host 'maga is already installed.'
+    }
 }
 
 if (-not (Test-InternetConnection)) {
     return
 }
 
-try {
-    [Environment]::SetEnvironmentVariable('POWERSHELL_TELEMETRY_OPTOUT', '1', [EnvironmentVariableTarget]::Machine)
-} catch {
-    Write-Warning "Unable to set PowerShell telemetry opt-out. Error: $_"
-}
+Update-SessionPath
 
 $profilePath = $PROFILE.CurrentUserCurrentHost
 Install-Profile -SourceUri $profileSourceUri -ProfilePath $profilePath
-Install-WinGetPackage -Id 'JanDeDobbeleer.OhMyPosh' -Name 'Oh My Posh' | Out-Null
+if (-not (Test-Command oh-my-posh)) {
+    Install-WinGetPackage -Id 'JanDeDobbeleer.OhMyPosh' -Name 'Oh My Posh' | Out-Null
+}
 Install-OhMyPoshTheme | Out-Null
-Install-NerdFont | Out-Null
 Install-TerminalIconsModule | Out-Null
 
 if (Install-Scoop) {
+    Update-SessionPath
     scoop bucket add extras 2>$null | Out-Null
-    Install-WinGetPackage -Id 'ajeetdsouza.zoxide' -Name 'zoxide' | Out-Null
+    Install-ScoopPackage -Name 'zoxide' | Out-Null
     Install-ScoopPackage -Name 'bat' | Out-Null
     Install-ScoopPackage -Name 'gsudo' | Out-Null
     Install-ScoopPackage -Name 'ripgrep' | Out-Null
@@ -292,5 +515,11 @@ if (Install-Scoop) {
 } else {
     Write-Warning 'Scoop install failed. Skipping Scoop-based tools (zoxide, bat, gsudo, ripgrep, fd, gitui).'
 }
+
+Install-DeveloperRuntimes
+Install-CliAgents -ForceInstall $Force
+
+Set-TelemetryOptOut
+Install-NerdFont | Out-Null
 
 Write-Host 'Setup completed. Restart PowerShell to load the profile.'

@@ -348,6 +348,28 @@ function Invoke-Profile {
     . $PROFILE.CurrentUserCurrentHost
 }
 
+function uak {
+    $dotfilesDir = Join-Path $HOME '.akrista'
+
+    if (Test-Path -Path (Join-Path $dotfilesDir '.git')) {
+        Write-Host 'Updating .akrista repository...' -ForegroundColor Blue
+        git -C "$HOME\.akrista" pull
+    } else {
+        Write-Error ".akrista directory not found at $dotfilesDir"
+        return
+    }
+
+    Update-Profile | Out-Null
+
+    $installScript = Join-Path $dotfilesDir 'install.ps1'
+    if (Test-Path -Path $installScript -PathType Leaf) {
+        Write-Host 'Running installer...' -ForegroundColor Blue
+        & "$HOME\.akrista\install.ps1" @args
+    } else {
+        Write-Error "install.ps1 not found in $dotfilesDir"
+    }
+}
+
 function touch {
     param([Parameter(Mandatory)][string]$File)
 
@@ -748,8 +770,46 @@ function Register-CustomCompletion {
     }
 }
 
+function Initialize-Environment {
+    $userBinDirs = @(
+        (Join-Path $HOME '.local\bin'),
+        (Join-Path $HOME '.bun\bin'),
+        (Join-Path $HOME '.cargo\bin'),
+        (Join-Path $HOME '.grok\bin'),
+        (Join-Path $HOME '.dotnet'),
+        (Join-Path $HOME '.config\herd\bin')
+    )
+
+    $currentPaths = $env:PATH -split [IO.Path]::PathSeparator
+    foreach ($dir in $userBinDirs) {
+        if ((Test-Path -Path $dir -PathType Container) -and ($currentPaths -notcontains $dir)) {
+            $env:PATH = "$dir$([IO.Path]::PathSeparator)$env:PATH"
+            $currentPaths += $dir
+        }
+    }
+
+    $envLocalPath = Join-Path $HOME '.env.local'
+    if (Test-Path -Path $envLocalPath -PathType Leaf) {
+        foreach ($line in Get-Content -Path $envLocalPath -ErrorAction SilentlyContinue) {
+            $trimmed = $line.Trim()
+            if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith('#')) {
+                continue
+            }
+            if ($trimmed -match '^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
+                $key = $Matches[1]
+                $val = $Matches[2].Trim()
+                if (($val.StartsWith('"') -and $val.EndsWith('"')) -or ($val.StartsWith("'") -and $val.EndsWith("'"))) {
+                    $val = $val.Substring(1, $val.Length - 2)
+                }
+                Set-Item -Path "env:$key" -Value $val
+            }
+        }
+    }
+}
+
 function Resolve-OhMyPoshTheme {
     $candidates = @(
+        (Join-Path $HOME '.akrista\config\omp\lambdageneration.omp.json'),
         $env:POSH_THEME,
         (Join-Path $profileDir 'lambdageneration.omp.json'),
         (Join-Path $HOME 'lambdageneration.omp.json')
@@ -776,7 +836,7 @@ function Initialize-PromptTool {
         if (-not $theme) {
             $theme = Join-Path $profileDir 'lambdageneration.omp.json'
             try {
-                Save-UriToFile -Uri 'https://raw.githubusercontent.com/akrista/.akrista/refs/heads/master/lambdageneration.omp.json' -OutFile $theme
+                Save-UriToFile -Uri 'https://raw.githubusercontent.com/akrista/.akrista/refs/heads/master/config/omp/lambdageneration.omp.json' -OutFile $theme
             } catch {
                 Write-Warning "Failed to download the lambdageneration theme. Error: $_"
                 $theme = $null
@@ -806,6 +866,7 @@ PowerShell Profile Help
 Profile:
   Edit-Profile      Open the current user's all-hosts profile for editing.
   Invoke-Profile    Reload this profile in the current session.
+  uak               Pull .akrista & pwsh-pf updates and re-run install.ps1.
   Update-Profile    Check for profile updates.
   Update-PowerShell Check for the latest PowerShell release and update with winget.
 
@@ -849,6 +910,7 @@ Shortcuts:
 Set-Alias -Name gp -Value gpush -Force
 Set-Alias -Name cat -Value bat -Force
 
+Initialize-Environment
 Initialize-PSReadLine
 Register-CustomCompletion
 Initialize-PromptTool
