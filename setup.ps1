@@ -1,6 +1,7 @@
 $profileSourceUri = 'https://github.com/akrista/pwsh-pf/raw/master/Microsoft.PowerShell_profile.ps1'
 $themeSourceUri = 'https://raw.githubusercontent.com/akrista/.akrista/refs/heads/master/config/omp/lambdageneration.omp.json'
 $Force = $args -contains '--force' -or $args -contains '-f' -or $args -contains '-Force'
+$AllowCopy = $args -contains '--allow-copy' -or $args -contains '-AllowCopy'
 
 function Enable-Tls12 {
     try {
@@ -40,6 +41,21 @@ function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]$identity
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-SymlinkSupport {
+    $probeDir = Join-Path ([IO.Path]::GetTempPath()) ("symlink-probe-" + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Path $probeDir -Force | Out-Null
+        $target = Join-Path $probeDir 'target.txt'
+        Set-Content -LiteralPath $target -Value 'probe'
+        New-Item -ItemType SymbolicLink -Path (Join-Path $probeDir 'link.txt') -Value $target -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Test-Command {
@@ -530,6 +546,18 @@ function Install-CliAgents {
 }
 
 if (-not (Test-InternetConnection)) {
+    return
+}
+
+# Run from a checkout, the profile is symlinked to it. Without symlink rights that would silently
+# become a copy that drifts from the repository, so stop before installing anything.
+$runningFromCheckout = $PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Microsoft.PowerShell_profile.ps1') -PathType Leaf)
+if ($runningFromCheckout -and -not $AllowCopy -and -not (Test-SymlinkSupport)) {
+    Write-Error @'
+Symlinks cannot be created on this machine, and this setup links your profile to its repository checkout.
+Enable Developer Mode (Settings > System > For developers) or run PowerShell as Administrator, then run it again.
+To continue anyway and accept a copy of the profile, pass --allow-copy. The one-line install from GitHub needs no symlinks.
+'@ -ErrorAction Continue
     return
 }
 
