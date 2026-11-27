@@ -477,15 +477,14 @@ function Install-CliAgents {
         }
     }
 
-    if ($ForceInstall -or -not (Test-Command maga)) {
-        if (Test-Command cargo) {
-            Write-Host 'Installing maga...'
-            cargo install --git https://github.com/akrista/maga --locked
-        } else {
-            Write-Warning 'cargo not found. Skipping maga installation.'
-        }
-    } else {
-        Write-Host 'maga is already installed.'
+    # maga's own installer fetches the prebuilt release; if already installed it runs `maga --update`.
+    Write-Host 'Installing/updating maga...'
+    try {
+        $magaInstaller = [scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/akrista/maga/master/install.ps1'))
+        if ($ForceInstall) { & $magaInstaller --force } else { & $magaInstaller }
+        Update-SessionPath
+    } catch {
+        Write-Warning "Failed to install maga: $($_.Exception.Message)"
     }
 }
 
