@@ -100,6 +100,34 @@ function Save-ProfileBackup {
     return $backupPath
 }
 
+function Get-ProfileLinkTarget {
+    param([Parameter(Mandatory)][string]$ProfilePath)
+
+    $item = Get-Item -LiteralPath $ProfilePath -Force -ErrorAction SilentlyContinue
+    if ($item -and $item.LinkType -eq 'SymbolicLink') {
+        return @($item.Target)[0]
+    }
+    return $null
+}
+
+function New-ProfileLink {
+    param(
+        [Parameter(Mandatory)][string]$ProfilePath,
+        [Parameter(Mandatory)][string]$Target
+    )
+
+    # The previous profile (file or stale link) was backed up by the caller.
+    if (Test-Path -LiteralPath $ProfilePath) {
+        Remove-Item -LiteralPath $ProfilePath -Force
+    }
+    try {
+        New-Item -ItemType SymbolicLink -Path $ProfilePath -Target $Target -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Install-Profile {
     param(
         [Parameter(Mandatory)][string]$SourceUri,
@@ -111,11 +139,24 @@ function Install-Profile {
         New-Item -Path $profileDir -ItemType Directory -Force | Out-Null
     }
 
+    # Run from a checkout: link the profile to it so `git pull` (uak) updates the profile and
+    # local commits take effect without a push. Without symlink rights, fall back to a copy.
     $localProfile = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'Microsoft.PowerShell_profile.ps1' } else { $null }
     if ($localProfile -and (Test-Path -Path $localProfile -PathType Leaf)) {
+        $currentTarget = Get-ProfileLinkTarget -ProfilePath $ProfilePath
+        if ($currentTarget -and ([IO.Path]::GetFullPath($currentTarget) -eq [IO.Path]::GetFullPath($localProfile))) {
+            Write-Host "PowerShell profile is already linked to [$localProfile]."
+            return
+        }
+
         $backupPath = Save-ProfileBackup -ProfilePath $ProfilePath
-        Copy-Item -Path $localProfile -Destination $ProfilePath -Force
-        Write-Host "PowerShell profile installed to [$ProfilePath]."
+        if (New-ProfileLink -ProfilePath $ProfilePath -Target $localProfile) {
+            Write-Host "PowerShell profile [$ProfilePath] linked to [$localProfile]."
+        } else {
+            Copy-Item -Path $localProfile -Destination $ProfilePath -Force
+            Write-Warning 'Could not create a symlink (needs Developer Mode or an elevated shell); copied the profile instead.'
+            Write-Host "PowerShell profile installed to [$ProfilePath]."
+        }
         if ($backupPath) {
             Write-Host "Previous profile backed up to [$backupPath]."
         }
@@ -522,3 +563,10 @@ Set-TelemetryOptOut
 Install-NerdFont | Out-Null
 
 Write-Host 'Setup completed. Restart PowerShell to load the profile.'
+
+# Standalone run: pwsh-pf works on its own. The author's dotfiles (.akrista: symlinked configs,
+# guidelines, agent skills) are a separate, optional step and are never applied from here.
+if (-not (Test-Path -LiteralPath (Join-Path $HOME '.akrista\.git'))) {
+    Write-Host 'Note: the .akrista dotfiles were not applied. This is optional; to apply them run:'
+    Write-Host '  irm https://raw.githubusercontent.com/akrista/.akrista/master/install.ps1 | iex'
+}

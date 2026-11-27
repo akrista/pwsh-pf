@@ -359,7 +359,18 @@ function uak {
         return
     }
 
-    Update-Profile | Out-Null
+    # Linked profile: update it with git pull in the checkout it points to. A plain copy
+    # (standalone install) is refreshed by downloading it, as before.
+    $profileItem = Get-Item -LiteralPath $PROFILE.CurrentUserCurrentHost -Force -ErrorAction SilentlyContinue
+    $checkoutDir = if ($profileItem -and $profileItem.LinkType -eq 'SymbolicLink') {
+        Split-Path -Path @($profileItem.Target)[0] -Parent
+    }
+    if ($checkoutDir -and (Test-Path -Path (Join-Path $checkoutDir '.git'))) {
+        Write-Host "Updating pwsh-pf repository ($checkoutDir)..." -ForegroundColor Blue
+        git -C $checkoutDir pull
+    } else {
+        Update-Profile | Out-Null
+    }
 
     $installScript = Join-Path $dotfilesDir 'install.ps1'
     if (Test-Path -Path $installScript -PathType Leaf) {

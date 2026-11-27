@@ -47,6 +47,8 @@ Set `POSH_THEME` to use a different oh-my-posh theme path.
 
 Do not edit `Microsoft.PowerShell_profile.ps1` directly; it is updated from this repository.
 
+When `setup.ps1` runs from a checkout of this repository, it links your profile to the checkout's `Microsoft.PowerShell_profile.ps1` (a symlink needs Developer Mode or an elevated shell; otherwise it copies the file). A linked profile is updated by `git pull` in that checkout, and `uak` does that. A profile installed with the one-line command is a plain copy that refreshes itself from GitHub.
+
 Put personal customizations in your all-hosts profile:
 
 ```powershell
