@@ -381,6 +381,37 @@ function uak {
     }
 }
 
+function Test-AkristaUpdate {
+    $dotfilesDir = Join-Path $HOME '.akrista'
+    if (-not $isInteractiveShell -or -not (Test-Path -Path (Join-Path $dotfilesDir '.git')) -or -not (Test-Command git)) {
+        return
+    }
+
+    # Background fetch at most once every 24h (same cadence as zsh _check_update).
+    $checkFile = Join-Path $dotfilesDir '.last_update_check'
+    $fetchDue = -not (Test-Path -Path $checkFile -PathType Leaf) -or
+        ((Get-Date) - (Get-Item -Path $checkFile).LastWriteTime).TotalHours -ge 24
+    if ($fetchDue) {
+        New-Item -Path $checkFile -ItemType File -Force | Out-Null
+        (Get-Item -Path $checkFile).LastWriteTime = Get-Date
+        Start-Process -FilePath git -ArgumentList '-C', $dotfilesDir, 'fetch', '-q' -WindowStyle Hidden | Out-Null
+    }
+
+    # Notice only when local is strictly behind upstream (fast-forwardable).
+    $localCommit = git -C $dotfilesDir rev-parse '@' 2>$null
+    $remoteCommit = git -C $dotfilesDir rev-parse '@{u}' 2>$null
+    if (-not $localCommit -or -not $remoteCommit -or $localCommit -eq $remoteCommit) {
+        return
+    }
+    $baseCommit = git -C $dotfilesDir merge-base '@' '@{u}' 2>$null
+    if ($localCommit -eq $baseCommit) {
+        Write-Host "`n[!] An update is available for the .akrista repository!" -ForegroundColor Yellow
+        Write-Host '    Run ' -NoNewline
+        Write-Host 'uak' -ForegroundColor Green -NoNewline
+        Write-Host " to apply the updates.`n"
+    }
+}
+
 function touch {
     param([Parameter(Mandatory)][string]$File)
 
@@ -926,6 +957,7 @@ Initialize-PSReadLine
 Register-CustomCompletion
 Initialize-PromptTool
 Invoke-ScheduledProfileUpdate
+Test-AkristaUpdate
 
 if ($showHelpOnLaunch) {
     Show-Help
