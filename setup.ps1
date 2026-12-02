@@ -194,6 +194,50 @@ function Install-Profile {
     }
 }
 
+function Install-CustomProfile {
+    param(
+        [Parameter(Mandatory)][string]$ProfilePath
+    )
+
+    $profileDir = Split-Path -Path $ProfilePath -Parent
+    if (-not (Test-Path -Path $profileDir)) {
+        New-Item -Path $profileDir -ItemType Directory -Force | Out-Null
+    }
+    $customTarget = Join-Path $profileDir 'custom.ps1'
+
+    # Same link-or-copy rule as the profile: from a checkout link it (git pull keeps it current),
+    # otherwise download it from the repository.
+    $localCustom = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'custom.ps1' } else { $null }
+    if ($localCustom -and (Test-Path -Path $localCustom -PathType Leaf)) {
+        $item = Get-Item -LiteralPath $customTarget -Force -ErrorAction SilentlyContinue
+        if ($item -and $item.LinkType -eq 'SymbolicLink' -and
+            ([IO.Path]::GetFullPath(@($item.Target)[0]) -eq [IO.Path]::GetFullPath($localCustom))) {
+            Write-Host "custom.ps1 is already linked to [$localCustom]."
+            return
+        }
+        Remove-Item -LiteralPath $customTarget -Force -ErrorAction SilentlyContinue
+        try {
+            New-Item -ItemType SymbolicLink -Path $customTarget -Target $localCustom -ErrorAction Stop | Out-Null
+            Write-Host "custom.ps1 [$customTarget] linked to [$localCustom]."
+        } catch {
+            Copy-Item -Path $localCustom -Destination $customTarget -Force
+            Write-Warning 'Could not symlink custom.ps1; copied it instead.'
+        }
+        return
+    }
+
+    $tempCustom = Join-Path $env:TEMP 'custom.ps1'
+    try {
+        Save-UriToFile -Uri ($profileSourceUri -replace 'Microsoft\.PowerShell_profile\.ps1', 'custom.ps1') -OutFile $tempCustom
+        Copy-Item -Path $tempCustom -Destination $customTarget -Force
+        Write-Host "custom.ps1 installed to [$customTarget]."
+    } catch {
+        Write-Warning "Failed to install custom.ps1. Error: $_"
+    } finally {
+        Remove-Item -Path $tempCustom -ErrorAction SilentlyContinue
+    }
+}
+
 function Install-WinGetPackage {
     param(
         [Parameter(Mandatory)][string]$Id,
@@ -565,6 +609,7 @@ Update-SessionPath
 
 $profilePath = $PROFILE.CurrentUserCurrentHost
 Install-Profile -SourceUri $profileSourceUri -ProfilePath $profilePath
+Install-CustomProfile -ProfilePath $profilePath
 if (-not (Test-Command oh-my-posh)) {
     Install-WinGetPackage -Id 'JanDeDobbeleer.OhMyPosh' -Name 'Oh My Posh' | Out-Null
 }
