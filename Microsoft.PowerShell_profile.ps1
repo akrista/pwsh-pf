@@ -905,6 +905,30 @@ function Initialize-PromptTool {
     }
 }
 
+function Initialize-Fzf {
+    if (-not $isInteractiveShell) {
+        return
+    }
+
+    if (-not (Test-Command fzf)) {
+        Write-Warning 'fzf is not installed. Run setup.ps1 to install dependencies.'
+        return
+    }
+
+    if (Get-Module -ListAvailable -Name PSFzf) {
+        Import-Module PSFzf -ErrorAction SilentlyContinue
+        if (Get-Module PSFzf) {
+            if (Test-Command fd) {
+                $env:FD_OPTIONS = '--hidden --exclude .git'
+            }
+            Remove-PSReadLineKeyHandler -Chord 'Ctrl+r' -ErrorAction SilentlyContinue
+            Set-PsFzfOption -PSReadlineChordProvider 'Ctrl+t' -PSReadlineChordReverseHistory 'Ctrl+r'
+        }
+    } else {
+        Write-Warning 'PSFzf module is not installed. Run setup.ps1 to install dependencies.'
+    }
+}
+
 function Show-Help {
     @'
 PowerShell Profile Help
@@ -961,6 +985,7 @@ Initialize-Environment
 Initialize-PSReadLine
 Register-CustomCompletion
 Initialize-PromptTool
+Initialize-Fzf
 Invoke-ScheduledProfileUpdate
 Test-AkristaUpdate
 

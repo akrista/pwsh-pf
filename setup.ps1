@@ -319,11 +319,28 @@ function Install-TerminalIconsModule {
     }
 
     try {
-        Install-Module -Name Terminal-Icons -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck
+            Install-Module -Name Terminal-Icons -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck
         Write-Host 'Terminal-Icons module installed.'
         return $true
     } catch {
         Write-Warning "Failed to install Terminal-Icons. Error: $_"
+        return $false
+    }
+}
+
+function Install-PSFzfModule {
+    if (Get-Module -ListAvailable -Name PSFzf) {
+        Write-Host 'PSFzf module is already installed.'
+        return $true
+    }
+
+    try {
+        Set-PSRepository PSGallery -InstallationPolicy Trusted -ErrorAction SilentlyContinue
+        Install-Module -Name PSFzf -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck
+        Write-Host 'PSFzf module installed.'
+        return $true
+    } catch {
+        Write-Warning "Failed to install PSFzf. Error: $_"
         return $false
     }
 }
@@ -570,6 +587,7 @@ if (-not (Test-Command oh-my-posh)) {
 }
 Install-OhMyPoshTheme | Out-Null
 Install-TerminalIconsModule | Out-Null
+Install-PSFzfModule | Out-Null
 
 if (Install-Scoop) {
     Update-SessionPath
@@ -580,8 +598,10 @@ if (Install-Scoop) {
     Install-ScoopPackage -Name 'ripgrep' | Out-Null
     Install-ScoopPackage -Name 'fd' | Out-Null
     Install-ScoopPackage -Name 'gitui' | Out-Null
+    Install-ScoopPackage -Name 'fzf' | Out-Null
+    Install-ScoopPackage -Name 'yazi' | Out-Null
 } else {
-    Write-Warning 'Scoop install failed. Skipping Scoop-based tools (zoxide, bat, gsudo, ripgrep, fd, gitui).'
+    Write-Warning 'Scoop install failed. Skipping Scoop-based tools (zoxide, bat, gsudo, ripgrep, fd, gitui, fzf, yazi).'
 }
 
 Install-DeveloperRuntimes
