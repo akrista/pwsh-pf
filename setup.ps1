@@ -600,8 +600,9 @@ if (Install-Scoop) {
     Install-ScoopPackage -Name 'gitui' | Out-Null
     Install-ScoopPackage -Name 'fzf' | Out-Null
     Install-ScoopPackage -Name 'yazi' | Out-Null
+    Install-ScoopPackage -Name 'eza' | Out-Null
 } else {
-    Write-Warning 'Scoop install failed. Skipping Scoop-based tools (zoxide, bat, gsudo, ripgrep, fd, gitui, fzf, yazi).'
+    Write-Warning 'Scoop install failed. Skipping Scoop-based tools (zoxide, bat, gsudo, ripgrep, fd, gitui, fzf, yazi, eza).'
 }
 
 Install-DeveloperRuntimes

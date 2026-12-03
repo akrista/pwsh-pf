@@ -641,8 +641,15 @@ function dtop {
 }
 
 function k9 { param([Parameter(Mandatory)][string]$Name) pkill $Name }
-function la { Get-ChildItem | Format-Table -AutoSize }
-function ll { Get-ChildItem -Force | Format-Table -AutoSize }
+function la {
+    if (Test-Command eza) { eza -a --icons } else { Get-ChildItem | Format-Table -AutoSize }
+}
+function ll {
+    if (Test-Command eza) { eza -l --icons --git } else { Get-ChildItem -Force | Format-Table -AutoSize }
+}
+function lt {
+    if (Test-Command eza) { eza --tree --level=2 --icons } else { Get-ChildItem -Recurse -Depth 2 | Format-Table -AutoSize }
+}
 function gs { git status }
 function ga { git add . }
 function gc { git commit -m ($args -join ' ') }
