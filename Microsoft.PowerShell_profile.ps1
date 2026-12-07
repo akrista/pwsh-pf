@@ -325,11 +325,6 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 $EDITOR = Resolve-Editor
 Set-Alias -Name vim -Value $EDITOR -Force
 
-if (Test-Path (Join-Path $HOME '.laravel\bin\laravel.exe')) {
-    # New Laravel CLI as `laravel-cli`; Herd's `laravel` installer stays untouched.
-    Set-Alias -Name laravel-cli -Value (Join-Path $HOME '.laravel\bin\laravel.exe') -Force
-}
-
 if ($isInteractiveShell) {
     try {
         $adminSuffix = if ($isAdmin) { ' [ADMIN]' } else { '' }
