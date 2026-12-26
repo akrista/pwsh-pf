@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Moved.** This repository is archived. The PowerShell profile and setup now live in [akrista/.akrista](https://github.com/akrista/.akrista/tree/master/config/pwsh).
+
 # Pretty PowerShell
 
 A clean PowerShell 7 profile for Windows Terminal with better colors, keybinds, Git shortcuts, file helpers, Terminal-Icons, oh-my-posh, and zoxide.

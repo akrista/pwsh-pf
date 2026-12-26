@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Moved.** This repository is archived. The PowerShell profile and setup now live in [akrista/.akrista](https://github.com/akrista/.akrista/tree/master/config/pwsh).
+
 # 🎨 Pretty PowerShell
 
 A clean, modern PowerShell profile designed to make Windows terminals feel fast, polished, and closer to a modern Linux shell experience.
